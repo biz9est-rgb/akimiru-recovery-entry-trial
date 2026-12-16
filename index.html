@@ -1,0 +1,120 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>アキミル 緊急復旧入口・合成試験</title><style>body{font:18px system-ui;margin:24px auto;padding:16px;max-width:600px;background:#fff4fa;color:#30202a}a,button{display:block;padding:18px;margin:16px 0;background:#bb2266;color:white;border-radius:16px;border:0}input{display:block;margin:12px 0;max-width:95%;padding:10px}p{line-height:1.7}</style>
+<h1>アキミル 緊急復旧</h1><p>合成試験用の未公開試作品です。iPhoneの既存アイコンは変更していません。</p>
+<a href="https://akimiru-emergency-recovery.ascare.workers.dev/" rel="noreferrer noopener">通常の緊急復旧を開く</a>
+<details><summary>Cloudflareに接続できないとき</summary><p>バックアップをiPhoneの「ファイル」に取得し、この端末で検証します。復号鍵は外部に送信せず、この画面にも保存しません。本人のGoogleログインと、別に保管した鍵が必要です。</p>
+<label>合成暗号文<input id="archive" type="file" accept=".akb"></label><label>合成試験用のPKCS#8 DERファイル<input id="key" type="file" accept=".pkcs8,.der"></label><button id="verify" type="button">この端末内で復号・検証</button><p id="result" role="status"></p>
+<p>ここから自動で本番再配置はしません。Cloudflare全体の障害中は、別ホストの事前準備が必要です。移行先の認証・新規管理パスワード設定は本人が行います。</p></details>
+<script>(() => {
+  // cloudflare/recovery/external-trial/envelope.mjs
+  var limits = { daily: 512 * 1024, material: 16 * 1024 * 1024 };
+  var overhead = 4096 + 8 + 16;
+  var enc = new TextEncoder();
+  var dec = new TextDecoder("utf-8", { fatal: true });
+  function inspect(raw) {
+    const b = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+    if (b.length < 24 || dec.decode(b.slice(0, 4)) !== "AKB2") throw Error("Invalid envelope");
+    const n = new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(4);
+    if (n < 2 || n > 4096 || 8 + n + 16 > b.length) throw Error("Invalid header");
+    const h = JSON.parse(dec.decode(b.slice(8, 8 + n)));
+    if (h.v !== 2 || !Object.hasOwn(limits, h.kind) || !Number.isSafeInteger(h.size) || h.size < 1 || h.size > limits[h.kind] || b.length !== 8 + n + h.size + 16 || !/^\d{4}-\d{2}-\d{2}$/.test(h.day) || new Date(h.day).toISOString().slice(0, 10) !== h.day || !Array.isArray(h.iv) || h.iv.length !== 12 || h.iv.some((x) => !Number.isInteger(x) || x < 0 || x > 255)) throw Error("Invalid bounds");
+    return { header: h, aad: b.slice(0, 8 + n), ciphertext: b.slice(8 + n) };
+  }
+  async function open(raw, key) {
+    const { header: h, aad, ciphertext } = inspect(raw);
+    return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: new Uint8Array(h.iv), additionalData: aad }, key, ciphertext));
+  }
+  async function openForRecipient(raw, privateKey) {
+    const { header } = inspect(raw);
+    if (typeof header.wrappedKey !== "string" || !/^[A-Za-z0-9+/]{512}$/.test(header.wrappedKey)) {
+      throw Error("Invalid recipient envelope");
+    }
+    const wrapped = Uint8Array.from(atob(header.wrappedKey), (c) => c.charCodeAt(0));
+    const secret = new Uint8Array(await crypto.subtle.decrypt("RSA-OAEP", privateKey, wrapped));
+    try {
+      if (secret.length !== 32) throw Error("Invalid data key");
+      const key = await crypto.subtle.importKey("raw", secret, "AES-GCM", false, ["decrypt"]);
+      return await open(raw, key);
+    } finally {
+      secret.fill(0);
+    }
+  }
+
+  // cloudflare/recovery/snapshot.mjs
+  var encoder = new TextEncoder();
+  var decoder = new TextDecoder("utf-8", { fatal: true });
+  var maxRows = (name) => name === "public_pv_daily" ? 3650 : 1e3;
+  var maxBytes = 512 * 1024;
+  var symbols = /* @__PURE__ */ new Set(["\u25CE", "\u25CB", "\u25B3", "\u53D7\u4ED8\u505C\u6B62"]);
+  var tables = [
+    ["state", "id,slots,version,confirmed,provisional", "id"],
+    ["history", "id,at,changes", "id"],
+    ["history_meta", "id,total,bytes", "id"],
+    ["public_pv_daily", "day,views", "day"],
+    ["public_pv_settings", "id,started", "id"],
+    ["retention_runs", "id,day,at", "id"]
+  ];
+  var date = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+  var integer = (value) => Number.isSafeInteger(value) && value >= 0;
+  var time = (value) => Number.isFinite(value) && value >= 0;
+  function invalid() {
+    throw new Error("Snapshot failed validation");
+  }
+  function bytes(snapshot) {
+    const raw = encoder.encode(JSON.stringify(snapshot));
+    if (raw.length > maxBytes) invalid();
+    return raw;
+  }
+  function validate(snapshot) {
+    if (snapshot?.format !== 1 || Object.keys(snapshot).length !== tables.length + 1) invalid();
+    for (const [name, columns] of tables) {
+      const keys = columns.split(",");
+      const rows = snapshot[name];
+      if (!Array.isArray(rows) || rows.length > maxRows(name) || rows.some((row) => !row || Object.keys(row).length !== keys.length || keys.some((key) => !Object.hasOwn(row, key)))) invalid();
+      if (rows.some((row, i) => i && rows[i - 1][keys[0]] >= row[keys[0]])) invalid();
+    }
+    const { state: [s], history, history_meta: [m], public_pv_settings: [p] } = snapshot;
+    if (snapshot.state.length !== 1 || s.id !== 1 || !integer(s.version) || !(s.confirmed === null || time(s.confirmed)) || ![0, 1].includes(s.provisional)) invalid();
+    const slots = JSON.parse(s.slots);
+    if (!Array.isArray(slots) || slots.length !== 10 || slots.some((x) => !symbols.has(x))) invalid();
+    if (snapshot.history_meta.length !== 1 || m.id !== 1 || m.total !== history.length) invalid();
+    if (history.some((row) => !integer(row.id) || !time(row.at) || typeof row.changes !== "string" || !Array.isArray(JSON.parse(row.changes)))) invalid();
+    if (m.bytes !== history.reduce((sum, row) => sum + encoder.encode(row.changes).length + 128, 0)) invalid();
+    if (snapshot.public_pv_settings.length !== 1 || p.id !== 1 || !date(p.started)) invalid();
+    if (snapshot.public_pv_daily.some((row) => !date(row.day) || !integer(row.views) || row.views > 1e4)) invalid();
+    if (snapshot.retention_runs.length > 1 || snapshot.retention_runs.some((row) => row.id !== 1 || !integer(row.day) || !time(row.at))) invalid();
+    return bytes(snapshot);
+  }
+
+  // <stdin>
+  var $ = (id) => document.getElementById(id);
+  $("verify").addEventListener("click", async () => {
+    $("result").textContent = "\u7AEF\u672B\u5185\u3067\u78BA\u8A8D\u4E2D\u2026";
+    let rawKey;
+    try {
+      const file = $("archive").files[0], keyFile = $("key").files[0];
+      $("key").value = "";
+      if (!file || file.size > 16781336 || !keyFile || keyFile.size > 8192) throw Error("\u30D5\u30A1\u30A4\u30EB\u307E\u305F\u306F\u9375\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
+      if (!crypto.subtle) throw Error("HTTPS\u306E\u5B89\u5168\u306A\u753B\u9762\u3067\u958B\u3044\u3066\u304F\u3060\u3055\u3044\u3002");
+      rawKey = new Uint8Array(await keyFile.arrayBuffer());
+      const key = await crypto.subtle.importKey("pkcs8", rawKey, { name: "RSA-OAEP", hash: "SHA-256" }, false, ["decrypt"]);
+      const raw = new Uint8Array(await file.arrayBuffer()), info = inspect(raw).header, plain = await openForRecipient(raw, key);
+      if (info.kind === "daily") validate(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(plain)));
+      const type = info.kind === "daily" ? "application/json" : "application/zip";
+      const url = URL.createObjectURL(new Blob([plain], { type }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = info.kind === "daily" ? "verified-synthetic-snapshot.json" : "verified-synthetic-material.zip";
+      link.textContent = "\u691C\u8A3C\u6E08\u307F\u5408\u6210\u30C7\u30FC\u30BF\u3092\u4FDD\u5B58";
+      $("result").replaceChildren(document.createTextNode("\u8A8D\u8A3C\u4ED8\u304D\u5FA9\u53F7\u306B\u6210\u529F\u3057\u307E\u3057\u305F\u3002\u30C7\u30FC\u30BF\u9001\u4FE1\u306F\u884C\u3063\u3066\u3044\u307E\u305B\u3093\u3002 "), link);
+      setTimeout(() => URL.revokeObjectURL(url), 6e4);
+    } catch (e) {
+      $("result").textContent = "\u691C\u8A3C\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002\u9375\u30FB\u30D5\u30A1\u30A4\u30EB\u30FB\u958B\u3044\u3066\u3044\u308B\u753B\u9762\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002";
+    } finally {
+      if (rawKey) rawKey.fill(0);
+      $("key").value = "";
+    }
+  });
+})();
+</script></html>
