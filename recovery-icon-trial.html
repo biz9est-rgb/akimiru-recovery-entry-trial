@@ -3,7 +3,25 @@
 <link rel="apple-touch-icon" sizes="180x180" href="./trial-pink-touch.png">
 <title>アキミル 緊急復旧入口・合成試験</title><style>body{font:18px system-ui;margin:24px auto;padding:16px;max-width:600px;background:#fff4fa;color:#30202a}a,button{display:block;padding:18px;margin:16px 0;background:#bb2266;color:white;border-radius:16px;border:0}input{display:block;margin:12px 0;max-width:95%;padding:10px}p{line-height:1.7}</style>
 <h1>アキミル 緊急復旧</h1><p>合成試験用の未公開試作品です。iPhoneの既存アイコンは変更していません。</p>
-<a href="https://akimiru-emergency-recovery.ascare.workers.dev/" rel="noreferrer noopener">通常の緊急復旧を開く</a>
+<a href="https://akimiru-emergency-recovery.ascare.workers.dev/" target="_blank" rel="noopener noreferrer">通常の緊急復旧を開く</a>
+<details><summary>開かない場合はSafariで開く</summary>
+<label>通常復旧のURL<input id="recovery-url" type="url" readonly value="https://akimiru-emergency-recovery.ascare.workers.dev/" style="width:95%"></label>
+<button id="copy-recovery-url" type="button">URLをコピー</button><p id="copy-status" role="status"></p>
+<p>Safariを開き、アドレス欄に貼り付けてください。</p></details>
+<script>
+document.getElementById('copy-recovery-url').addEventListener('click', async () => {
+  const field = document.getElementById('recovery-url');
+  const status = document.getElementById('copy-status');
+  try {
+    await navigator.clipboard.writeText(field.value);
+    status.textContent = 'コピーしました。';
+  } catch {
+    field.focus();
+    field.select();
+    status.textContent = 'URL欄を長押ししてコピーしてください。';
+  }
+});
+</script>
 <details><summary>Cloudflareに接続できないとき</summary><p>バックアップをiPhoneの「ファイル」に取得し、この端末で検証します。復号鍵は外部に送信せず、この画面にも保存しません。本人のGoogleログインと、別に保管した鍵が必要です。</p>
 <label>合成暗号文<input id="archive" type="file" accept=".akb"></label><label>合成試験鍵（64桁）<input id="key" type="password" autocomplete="off" spellcheck="false"></label><button id="verify" type="button">この端末内で復号・検証</button><p id="result" role="status"></p>
 <p>ここから自動で本番再配置はしません。Cloudflare全体の障害中は、別ホストの事前準備が必要です。移行先の認証・新規管理パスワード設定は本人が行います。</p></details>
