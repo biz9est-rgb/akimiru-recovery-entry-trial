@@ -1,0 +1,9 @@
+:root{color:#183b59;background:#fdf2f8;font-family:system-ui,sans-serif}
+body{margin:0;padding:1rem}
+main{max-width:32rem;margin:auto;padding:clamp(1rem,5vw,2rem);background:#fff;border-radius:1rem}
+img{border-radius:1rem}
+h1{margin:.5rem 0}
+h2{margin-top:1.5rem;font-size:1.125rem}
+p{line-height:1.65}
+.primary{display:inline-flex;align-items:center;min-height:48px;padding:0 1rem;border-radius:.75rem;background:#9d174d;color:#fff;font-weight:700}
+.primary:focus-visible{outline:3px solid #183b59;outline-offset:4px}
